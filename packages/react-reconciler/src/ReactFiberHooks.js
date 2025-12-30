@@ -3447,6 +3447,24 @@ function useHostTransitionStatus(): TransitionStatus {
   return readContext(HostTransitionContext);
 }
 
+// Generate a deterministic ID based on the fiber's position in the tree.
+// This ensures IDs are stable even when a component suspends and retries.
+function getClientTreePath(): string {
+  // Walk up the fiber tree and collect indices to form a path
+  let path = '';
+  let fiber = currentlyRenderingFiber;
+
+  while (fiber !== null) {
+    // Use the fiber's index (position among siblings) as part of the path
+    // We add 1 because index 0 should still contribute to the path
+    const index = fiber.index + 1;
+    path = index.toString(32) + path;
+    fiber = fiber.return;
+  }
+
+  return path;
+}
+
 function mountId(): string {
   const hook = mountWorkInProgressHook();
 
@@ -3476,8 +3494,14 @@ function mountId(): string {
     id += '_';
   } else {
     // Use a lowercase r prefix for client-generated ids.
-    const globalClientId = globalClientIdCounter++;
-    id = '_' + identifierPrefix + 'r_' + globalClientId.toString(32) + '_';
+    // Generate ID based on tree position for stability across Suspense retries.
+    const treePath = getClientTreePath();
+    const localId = localIdCounter++;
+    id = '_' + identifierPrefix + 'r_' + treePath;
+    if (localId > 0) {
+      id += 'H' + localId.toString(32);
+    }
+    id += '_';
   }
 
   hook.memoizedState = id;
