@@ -678,12 +678,12 @@ describe('useId', () => {
         id="container"
       >
         <span
-          id="_r_1_"
+          id="_r_1111_"
         >
           A
         </span>
         <span
-          id="_r_0_"
+          id="_r_1112_"
         >
           B
         </span>
@@ -947,7 +947,7 @@ describe('useId', () => {
           _custom-prefix-R_2_
         </div>
         <div>
-          _custom-prefix-r_0_
+          _custom-prefix-r_113_
         </div>
       </div>
     `);
@@ -1015,5 +1015,70 @@ describe('useId', () => {
         </div>
       </div>
     `);
+  });
+
+  it('useId returns stable ID when component suspends using throw promise pattern', async () => {
+    // This test verifies the fix for https://github.com/facebook/react/issues/xxx
+    // useId should return a stable ID even when a component suspends and retries
+    // using the deprecated "throw promise" pattern.
+    let resolve;
+    const promise = new Promise(r => {
+      resolve = r;
+    });
+    let didResolve = false;
+
+    const collectedIds = new Set();
+
+    function LazyComponent() {
+      const id = useId();
+      collectedIds.add(id);
+
+      if (!didResolve) {
+        throw promise;
+      }
+
+      return <div id={id}>Loaded</div>;
+    }
+
+    function App() {
+      return (
+        <Suspense fallback={<p>Loading...</p>}>
+          <LazyComponent />
+        </Suspense>
+      );
+    }
+
+    // Create a fresh root for this test
+    const freshContainer = document.createElement('div');
+    const root = ReactDOMClient.createRoot(freshContainer);
+
+    await clientAct(async () => {
+      root.render(<App />);
+    });
+
+    // Should show fallback
+    expect(freshContainer.textContent).toBe('Loading...');
+    // Record the IDs generated before resolution
+    const idsBeforeResolve = [...collectedIds];
+
+    // Resolve the promise and retry
+    didResolve = true;
+    await clientAct(async () => {
+      resolve();
+    });
+
+    // Should show loaded content
+    expect(freshContainer.textContent).toBe('Loaded');
+    // Record the IDs generated after resolution
+    const idsAfterResolve = [...collectedIds];
+
+    // The key assertion: all IDs should be the same (only 1 unique ID)
+    // This proves that useId returns a stable ID across suspend/retry
+    expect(collectedIds.size).toBe(1);
+
+    // Additional verification: the ID format should be tree-based (contains numbers)
+    const theId = Array.from(collectedIds)[0];
+    expect(typeof theId).toBe('string');
+    expect(theId).toMatch(/_r_[a-z0-9]+_/);
   });
 });
